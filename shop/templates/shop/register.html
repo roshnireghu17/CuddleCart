@@ -51,7 +51,7 @@
     <div class="form-group-icon mb-3">
       <label for="id_username">Full Name</label>
       <i class="fa-regular fa-user input-icon"></i>
-      <input type="text" name="username" id="id_username" class="form-control" placeholder="Enter your full name" required autofocus value="{{ form.username.value|default:'' }}" autocomplete="off">
+      <input type="text" name="username" id="id_username" class="form-control" placeholder="Enter your full name" required autofocus pattern="[A-Za-z ]+" value="{{ form.username.value|default:'' }}" autocomplete="off">
       <div id="nameValidationMsg" class="form-text small text-danger d-none mt-1"></div>
     </div>
 
@@ -68,6 +68,13 @@
       <label for="id_phone">Phone Number <span class="text-muted fw-normal">(Optional)</span></label>
       <i class="fa-solid fa-phone input-icon"></i>
       <input type="tel" name="phone" id="id_phone" class="form-control" placeholder="Enter 10-digit mobile number" maxlength="10" pattern="[0-9]{10}" inputmode="numeric" value="{{ form.phone.value|default:'' }}" autocomplete="off">
+    </div>
+
+    <!-- Date of Birth Field -->
+    <div class="form-group-icon mb-3">
+      <label for="id_dob">Date of Birth</label>
+      <i class="fa-regular fa-calendar input-icon"></i>
+      <input type="date" name="dob" id="id_dob" class="form-control" required value="{{ form.dob.value|default:'' }}" autocomplete="off">
     </div>
 
     <!-- Password Field (Clean text placeholder - NO DOTS!) -->
@@ -149,6 +156,13 @@
   const p1Input = document.getElementById('id_password1');
   const p2Input = document.getElementById('id_password2');
   const matchMsg = document.getElementById('passwordMatchMsg');
+  const nameInput = document.getElementById('id_username');
+
+  if (nameInput) {
+    nameInput.addEventListener('input', function () {
+      this.value = this.value.replace(/[^A-Za-z ]/g, '');
+    });
+  }
 
   function updateBadge(el, isValid, text) {
     if (!el) return;
@@ -208,7 +222,6 @@
   function validateRegistrationForm(event) {
     const alertBox = document.getElementById('registerClientAlert');
     const alertMsg = document.getElementById('registerClientAlertMessage');
-    const nameInput = document.getElementById('id_username');
     const emailInput = document.getElementById('id_email');
     const p1 = p1Input ? p1Input.value : '';
     const p2 = p2Input ? p2Input.value : '';
@@ -223,6 +236,9 @@
       nameInput.classList.add('is-invalid');
     } else if (/<[^>]+>|&nbsp;|<space>/.test(rawName.toLowerCase())) {
       errors.push('Full name cannot contain space tags (&nbsp;) or HTML tags.');
+      nameInput.classList.add('is-invalid');
+    } else if (!/^[A-Za-z ]+$/.test(cleanedName)) {
+      errors.push('Full name can only contain letters and spaces.');
       nameInput.classList.add('is-invalid');
     } else if (!/[a-zA-Z]/.test(cleanedName)) {
       errors.push('Full name must contain at least one letter.');
@@ -256,6 +272,37 @@
         phoneInput.classList.add('is-invalid');
       } else {
         phoneInput.classList.remove('is-invalid');
+      }
+    }
+
+    // Date of Birth validation (age must be between 25 and 40 years)
+    const dobInput = document.getElementById('id_dob');
+    if (dobInput) {
+      const rawDob = (dobInput.value || '').trim();
+      if (!rawDob) {
+        errors.push('Date of Birth is required.');
+        dobInput.classList.add('is-invalid');
+      } else {
+        const parts = rawDob.split('-');
+        const dobDate = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        if (isNaN(dobDate.getTime()) || dobDate > today) {
+          errors.push('Please enter a valid Date of Birth (cannot be in the future).');
+          dobInput.classList.add('is-invalid');
+        } else {
+          let age = today.getFullYear() - dobDate.getFullYear();
+          const mDiff = today.getMonth() - dobDate.getMonth();
+          if (mDiff < 0 || (mDiff === 0 && today.getDate() < dobDate.getDate())) {
+            age--;
+          }
+          if (age < 25 || age > 40) {
+            errors.push('Only users aged between 25 and 40 years are allowed to register.');
+            dobInput.classList.add('is-invalid');
+          } else {
+            dobInput.classList.remove('is-invalid');
+          }
+        }
       }
     }
 

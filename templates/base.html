@@ -211,11 +211,13 @@
       <div class="row justify-content-center">
         <div class="col-12">
           {% for message in messages %}
-            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm position-relative overflow-hidden mb-3" role="alert" style="border-radius:var(--cc-radius);">
-              <i class="fa-solid fa-circle-info me-2"></i> {{ message }}
-              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-              <div class="alert-timer-bar"></div>
-            </div>
+            {% if forloop.last %}
+              <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm position-relative overflow-hidden mb-3" role="alert" style="border-radius:var(--cc-radius);">
+                <i class="fa-solid fa-circle-info me-2"></i> {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                <div class="alert-timer-bar"></div>
+              </div>
+            {% endif %}
           {% endfor %}
         </div>
       </div>
@@ -383,6 +385,12 @@
               <label for="reg_email">Email Address</label>
               <i class="fa-regular fa-envelope input-icon"></i>
               <input type="email" name="email" id="reg_email" class="form-control" placeholder="Enter your email address" required autocomplete="off">
+            </div>
+
+            <div class="form-group-icon mb-2">
+              <label for="reg_dob">Date of Birth</label>
+              <i class="fa-regular fa-calendar input-icon"></i>
+              <input type="date" name="dob" id="reg_dob" class="form-control" required autocomplete="off">
             </div>
 
             <div class="form-group-icon mb-2 position-relative">
@@ -850,6 +858,7 @@
     const alertMsg = document.getElementById('modalRegisterAlertMsg');
     const nameInput = document.getElementById('reg_username');
     const emailInput = document.getElementById('reg_email');
+    const dobInput = document.getElementById('reg_dob');
     const p1Input = document.getElementById('reg_password1');
     const p2Input = document.getElementById('reg_password2');
 
@@ -869,6 +878,30 @@
     const emailRegex = /^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$/;
     if (!emailVal || !emailRegex.test(emailVal) || emailVal.includes('..')) {
       errors.push('Please enter a valid email address.');
+    }
+
+    if (dobInput) {
+      const rawDob = (dobInput.value || '').trim();
+      if (!rawDob) {
+        errors.push('Date of Birth is required.');
+      } else {
+        const parts = rawDob.split('-');
+        const dobDate = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        if (isNaN(dobDate.getTime()) || dobDate > today) {
+          errors.push('Please enter a valid Date of Birth (cannot be in the future).');
+        } else {
+          let age = today.getFullYear() - dobDate.getFullYear();
+          const mDiff = today.getMonth() - dobDate.getMonth();
+          if (mDiff < 0 || (mDiff === 0 && today.getDate() < dobDate.getDate())) {
+            age--;
+          }
+          if (age < 25 || age > 40) {
+            errors.push('Only users aged between 25 and 40 years are allowed to register.');
+          }
+        }
+      }
     }
 
     const p1 = p1Input ? p1Input.value : '';

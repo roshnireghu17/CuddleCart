@@ -13,6 +13,7 @@ class User(AbstractUser):
     )
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=15, blank=True, null=True)
+    dob = models.DateField(blank=True, null=True)
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='customer')
     is_active_customer = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

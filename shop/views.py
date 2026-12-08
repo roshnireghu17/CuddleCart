@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.views import LoginView
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
-from django.db.models import Q, Sum, Count, Avg
+from django.db.models import Q, Sum, Count, Avg, ProtectedError
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse_lazy, reverse
 from django.utils import timezone
@@ -430,8 +430,14 @@ def edit_address(request, pk):
 def delete_address(request, pk):
     """Delete a delivery address."""
     address = get_object_or_404(Address, pk=pk, user=request.user)
-    address.delete()
-    messages.info(request, 'Delivery address removed.')
+    if address.is_default:
+        messages.warning(request, 'Default address cannot be deleted.')
+        return redirect('shop:profile')
+    try:
+        address.delete()
+        messages.info(request, 'Delivery address removed.')
+    except ProtectedError:
+        messages.warning(request, 'This address is linked to an existing order and cannot be deleted.')
     return redirect('shop:profile')
 
 
@@ -629,28 +635,31 @@ def update_cart_item(request, item_id):
     except (ValueError, TypeError):
         qty = 1
 
-    warning_msg = None
-    deleted = False
-    if qty <= 0:
-        item.delete()
-        messages.info(request, f'Removed "{item.product.name}" from your cart.')
-        deleted = True
-    elif qty > item.product.stock_quantity:
-        item.quantity = item.product.stock_quantity
-        item.save()
-        warning_msg = f'Only {item.product.stock_quantity} unit(s) of "{item.product.name}" available in stock.'
-        messages.warning(request, warning_msg)
-    else:
-        item.quantity = qty
-        item.save()
-        messages.success(request, f'Updated quantity for "{item.product.name}".')
-
     is_ajax = (
         request.headers.get('x-requested-with') == 'XMLHttpRequest' or
         request.headers.get('accept') == 'application/json' or
         'application/json' in request.headers.get('accept', '') or
         request.POST.get('ajax') == '1'
     )
+
+    warning_msg = None
+    deleted = False
+    if qty <= 0:
+        item.delete()
+        if not is_ajax:
+            messages.info(request, f'Removed "{item.product.name}" from your cart.')
+        deleted = True
+    elif qty > item.product.stock_quantity:
+        item.quantity = item.product.stock_quantity
+        item.save()
+        warning_msg = f'Only {item.product.stock_quantity} unit(s) of "{item.product.name}" available in stock.'
+        if not is_ajax:
+            messages.warning(request, warning_msg)
+    else:
+        item.quantity = qty
+        item.save()
+        if not is_ajax:
+            messages.success(request, f'Updated quantity for "{item.product.name}".')
 
     if is_ajax:
         subtotal = cart.get_total()

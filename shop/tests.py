@@ -1,7 +1,19 @@
+from datetime import date, timedelta
 from decimal import Decimal
 from django.test import TestCase, Client
 from django.urls import reverse
+from django.utils import timezone
 from shop.models import User, Product, ProductImage, Category, Address, Order, OrderItem, Cart, CartItem, Wishlist, WishlistItem, Payment, Review, SalesInvoice
+
+
+def _dob_for_age(years, days_offset=0):
+    today = timezone.localdate()
+    try:
+        dob = today.replace(year=today.year - years)
+    except ValueError:
+        # Handle Feb 29 on leap years
+        dob = today.replace(year=today.year - years, day=28)
+    return dob + timedelta(days=days_offset)
 
 
 class CuddleCartComprehensiveTests(TestCase):
@@ -54,7 +66,8 @@ class CuddleCartComprehensiveTests(TestCase):
             password="password123",
             first_name="Emily",
             role="customer",
-            phone="9876543210"
+            phone="9876543210",
+            dob=_dob_for_age(30)
         )
         Cart.objects.create(user=self.customer)
         Wishlist.objects.create(user=self.customer)
@@ -64,7 +77,8 @@ class CuddleCartComprehensiveTests(TestCase):
             email="david@example.com",
             password="password123",
             first_name="David",
-            role="customer"
+            role="customer",
+            dob=_dob_for_age(32)
         )
         Cart.objects.create(user=self.other_customer)
         Wishlist.objects.create(user=self.other_customer)
@@ -102,10 +116,12 @@ class CuddleCartComprehensiveTests(TestCase):
 
     # 2. Registration Tests
     def test_customer_registration_success(self):
+        dob_val = _dob_for_age(30)
         response = self.client.post(reverse('shop:register'), {
             'username': 'newcustomer',
             'email': 'newcustomer@example.com',
             'phone': '9123456780',
+            'dob': dob_val.isoformat(),
             'password1': 'ComplexPass123!',
             'password2': 'ComplexPass123!',
         })
@@ -113,14 +129,82 @@ class CuddleCartComprehensiveTests(TestCase):
         self.assertTrue(User.objects.filter(username='newcustomer').exists())
         new_user = User.objects.get(username='newcustomer')
         self.assertEqual(new_user.role, 'customer')
+        self.assertEqual(new_user.dob, dob_val)
         self.assertTrue(hasattr(new_user, 'cart'))
         self.assertTrue(hasattr(new_user, 'wishlist'))
+
+    def test_customer_registration_dob_age_boundaries(self):
+        # Exact age 25 and 40 allowed
+        for uname, years in (('validuserone', 25), ('validusertwo', 40)):
+            resp = self.client.post(reverse('shop:register'), {
+                'username': uname,
+                'email': f'{uname}@example.com',
+                'phone': '9123456780',
+                'dob': _dob_for_age(years).isoformat(),
+                'password1': 'ComplexPass123!',
+                'password2': 'ComplexPass123!',
+            })
+            self.assertEqual(resp.status_code, 302)
+            self.assertTrue(User.objects.filter(username=uname).exists())
+            self.client.logout()
+
+    def test_customer_registration_rejects_ineligible_dob(self):
+        # Missing DOB
+        resp_missing = self.client.post(reverse('shop:register'), {
+            'username': 'nodobuser',
+            'email': 'nodob@example.com',
+            'phone': '9123456780',
+            'password1': 'ComplexPass123!',
+            'password2': 'ComplexPass123!',
+        })
+        self.assertEqual(resp_missing.status_code, 200)
+        self.assertContains(resp_missing, 'Date of Birth is required.')
+        self.assertFalse(User.objects.filter(username='nodobuser').exists())
+
+        # Under 25 (e.g. 24 years old)
+        resp_young = self.client.post(reverse('shop:register'), {
+            'username': 'younguser',
+            'email': 'young@example.com',
+            'phone': '9123456780',
+            'dob': _dob_for_age(24).isoformat(),
+            'password1': 'ComplexPass123!',
+            'password2': 'ComplexPass123!',
+        })
+        self.assertEqual(resp_young.status_code, 200)
+        self.assertContains(resp_young, 'Only users aged between 25 and 40 years are allowed to register.')
+        self.assertFalse(User.objects.filter(username='younguser').exists())
+
+        # Over 40 (e.g. 41 years old)
+        resp_old = self.client.post(reverse('shop:register'), {
+            'username': 'olderuser',
+            'email': 'older@example.com',
+            'phone': '9123456780',
+            'dob': _dob_for_age(41).isoformat(),
+            'password1': 'ComplexPass123!',
+            'password2': 'ComplexPass123!',
+        })
+        self.assertEqual(resp_old.status_code, 200)
+        self.assertContains(resp_old, 'Only users aged between 25 and 40 years are allowed to register.')
+        self.assertFalse(User.objects.filter(username='olderuser').exists())
+
+    def test_customer_registration_rejects_numbers_in_name(self):
+        response = self.client.post(reverse('shop:register'), {
+            'username': 'Roshni123',
+            'email': 'roshni@example.com',
+            'phone': '9123456780',
+            'dob': _dob_for_age(30).isoformat(),
+            'password1': 'ComplexPass123!',
+            'password2': 'ComplexPass123!',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(username='Roshni123').exists())
 
     def test_customer_registration_duplicate_email(self):
         response = self.client.post(reverse('shop:register'), {
             'username': 'differentuser',
             'email': 'emily@example.com',  # existing email
             'phone': '9123456780',
+            'dob': _dob_for_age(30).isoformat(),
             'password1': 'ComplexPass123!',
             'password2': 'ComplexPass123!',
         })
@@ -141,6 +225,36 @@ class CuddleCartComprehensiveTests(TestCase):
             'password': 'password123'
         })
         self.assertEqual(response.status_code, 302)
+
+    def test_login_blocked_for_ineligible_dob(self):
+        User.objects.create_user(
+            username='tooyoung',
+            email='tooyoung@example.com',
+            password='password123',
+            role='customer',
+            dob=_dob_for_age(22)
+        )
+        User.objects.create_user(
+            username='nodob',
+            email='nodoblogin@example.com',
+            password='password123',
+            role='customer'
+        )
+        for uname in ('tooyoung', 'nodob'):
+            resp = self.client.post(reverse('shop:login'), {
+                'username': uname,
+                'password': 'password123'
+            })
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, 'Only users aged between 25 and 40 years are allowed to log in.')
+            self.assertFalse(resp.wsgi_request.user.is_authenticated)
+
+    def test_admin_login_allowed_without_dob(self):
+        resp = self.client.post(reverse('shop:login'), {
+            'username': 'admin',
+            'password': 'admin123'
+        })
+        self.assertEqual(resp.status_code, 302)
 
     def test_logout(self):
         self.client.login(username='emily', password='password123')
@@ -196,25 +310,36 @@ class CuddleCartComprehensiveTests(TestCase):
         self.assertEqual(item.quantity, 2)
         self.assertEqual(cart.get_total(), 90.00)
 
-        # Update cart quantity
-        self.client.post(reverse('shop:update_cart_item', args=[item.id]), {'quantity': 3})
+        # Update cart quantity (non-AJAX, follow redirect so its message is consumed)
+        self.client.post(reverse('shop:update_cart_item', args=[item.id]), {'quantity': 3}, follow=True)
         item.refresh_from_db()
         self.assertEqual(item.quantity, 3)
         self.assertEqual(cart.get_total(), 135.00)
 
-        # Test AJAX update returns JSON with real-time recalculations
-        ajax_resp = self.client.post(
-            reverse('shop:update_cart_item', args=[item.id]),
-            {'quantity': 2},
-            HTTP_X_REQUESTED_WITH='XMLHttpRequest'
-        )
-        self.assertEqual(ajax_resp.status_code, 200)
+        # Test AJAX updates return JSON and do not queue stacked alerts
+        for qty_val in (2, 3, 2):
+            ajax_resp = self.client.post(
+                reverse('shop:update_cart_item', args=[item.id]),
+                {'quantity': qty_val},
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest'
+            )
+            self.assertEqual(ajax_resp.status_code, 200)
         data = ajax_resp.json()
         self.assertTrue(data['success'])
         self.assertEqual(data['quantity'], 2)
         self.assertEqual(data['item_subtotal'], '90.00')
         self.assertEqual(data['subtotal'], '90.00')
         self.assertEqual(data['total_items'], 2)
+
+        checkout_resp = self.client.get(reverse('shop:checkout'))
+        self.assertEqual(checkout_resp.status_code, 200)
+        self.assertNotContains(checkout_resp, 'Updated quantity for')
+
+        # Even if multiple non-AJAX actions queue messages, only one notification alert is rendered
+        self.client.post(reverse('shop:update_cart_item', args=[item.id]), {'quantity': 3})
+        self.client.post(reverse('shop:update_cart_item', args=[item.id]), {'quantity': 2})
+        multi_resp = self.client.get(reverse('shop:checkout'))
+        self.assertEqual(multi_resp.content.decode().count('Updated quantity for'), 1)
 
         # Remove item
         self.client.get(reverse('shop:remove_cart_item', args=[item.id]))
@@ -259,6 +384,40 @@ class CuddleCartComprehensiveTests(TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Address.objects.filter(user=self.customer).count(), 2)
+
+        # Default address cannot be deleted
+        del_default_resp = self.client.get(reverse('shop:delete_address', args=[self.address.id]), follow=True)
+        self.assertEqual(del_default_resp.status_code, 200)
+        self.assertTrue(Address.objects.filter(pk=self.address.id).exists())
+        self.assertContains(del_default_resp, 'Default address cannot be deleted.')
+
+        # Non-default address referenced by an order cannot be deleted (ProtectedError handled)
+        non_default_addr = Address.objects.exclude(pk=self.address.id).get(user=self.customer)
+        Order.objects.create(
+            user=self.customer,
+            address=non_default_addr,
+            total_amount=Decimal('45.00'),
+            subtotal=Decimal('45.00'),
+        )
+        del_protected_resp = self.client.get(reverse('shop:delete_address', args=[non_default_addr.id]), follow=True)
+        self.assertEqual(del_protected_resp.status_code, 200)
+        self.assertTrue(Address.objects.filter(pk=non_default_addr.id).exists())
+        self.assertContains(del_protected_resp, 'This address is linked to an existing order and cannot be deleted.')
+
+        # Non-default address without orders can still be deleted
+        unused_addr = Address.objects.create(
+            user=self.customer,
+            full_name='Temp',
+            phone='9876543210',
+            city='Bengaluru',
+            state='Karnataka',
+            pincode='560002',
+            is_default=False,
+        )
+        del_unused_resp = self.client.get(reverse('shop:delete_address', args=[unused_addr.id]), follow=True)
+        self.assertEqual(del_unused_resp.status_code, 200)
+        self.assertFalse(Address.objects.filter(pk=unused_addr.id).exists())
+        self.assertContains(del_unused_resp, 'Delivery address removed.')
 
     # 9. Checkout & Order Flow Tests
     def test_checkout_cod_order_placement_and_stock_reduction(self):

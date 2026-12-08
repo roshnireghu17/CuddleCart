@@ -3,8 +3,16 @@ from django import forms
 from django.contrib.auth.forms import UserCreationForm, AuthenticationForm
 from django.contrib.auth import authenticate
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from .models import User, Address, Product, ProductImage, Category, Review, Order
+
+
+def calculate_age(dob, today=None):
+    """Calculate completed age in years from a date of birth."""
+    if today is None:
+        today = timezone.localdate()
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
 
 
 WIDGET_ATTRS = {'class': 'form-control'}
@@ -20,10 +28,16 @@ class RegisterForm(UserCreationForm):
         required=False,
         widget=forms.TextInput(attrs={**WIDGET_ATTRS, 'placeholder': 'Enter 10-digit mobile number', 'maxlength': '10', 'autocomplete': 'off'})
     )
+    dob = forms.DateField(
+        required=True,
+        label='Date of Birth',
+        widget=forms.DateInput(attrs={**WIDGET_ATTRS, 'type': 'date', 'autocomplete': 'off'}),
+        error_messages={'required': 'Date of Birth is required.'}
+    )
 
     class Meta:
         model = User
-        fields = ('username', 'email', 'phone')
+        fields = ('username', 'email', 'phone', 'dob')
         widgets = {
             'username': forms.TextInput(attrs={**WIDGET_ATTRS, 'placeholder': 'Enter your full name', 'autocomplete': 'off'}),
         }
@@ -66,9 +80,9 @@ class RegisterForm(UserCreationForm):
         if len(cleaned) > 150:
             raise ValidationError('Name cannot exceed 150 characters.')
 
-        # Check for valid characters: letters, numbers, spaces, dots, hyphens, and underscores
-        if not re.match(r'^[a-zA-Z0-9 ._\-]+$', cleaned):
-            raise ValidationError('Name can only contain letters, numbers, spaces, dots, hyphens, and underscores.')
+        # Full names may contain letters and spaces only.
+        if not re.match(r'^[a-zA-Z ]+$', cleaned):
+            raise ValidationError('Name can only contain letters and spaces.')
 
         # Normalize multiple internal spaces to a single space
         cleaned = re.sub(r'\s+', ' ', cleaned)
@@ -108,6 +122,18 @@ class RegisterForm(UserCreationForm):
             raise ValidationError('An account with this email address already exists. Please sign in instead.')
         return email
 
+    def clean_dob(self):
+        dob = self.cleaned_data.get('dob')
+        if not dob:
+            raise ValidationError('Date of Birth is required.')
+        today = timezone.localdate()
+        if dob > today:
+            raise ValidationError('Date of Birth cannot be in the future.')
+        age = calculate_age(dob, today)
+        if age < 25 or age > 40:
+            raise ValidationError('Only users aged between 25 and 40 years are allowed to register.')
+        return dob
+
     def clean_password1(self):
         password = self.cleaned_data.get('password1', '')
         if not password:
@@ -145,6 +171,7 @@ class RegisterForm(UserCreationForm):
         user = super().save(commit=False)
         user.email = self.cleaned_data['email']
         user.phone = self.cleaned_data.get('phone', '')
+        user.dob = self.cleaned_data['dob']
         user.role = 'customer'
 
         raw_name = self.data.get('username', '').strip()
@@ -205,6 +232,12 @@ class StyledAuthenticationForm(AuthenticationForm):
                 raise forms.ValidationError('Invalid email/username or password. Please verify your credentials and try again.')
             elif not user.is_active or not getattr(user, 'is_active_customer', True):
                 raise forms.ValidationError('This account has been deactivated. Please contact support.')
+            elif not user.is_admin_role:
+                if not user.dob:
+                    raise forms.ValidationError('Only users aged between 25 and 40 years are allowed to log in.')
+                age = calculate_age(user.dob)
+                if age < 25 or age > 40:
+                    raise forms.ValidationError('Only users aged between 25 and 40 years are allowed to log in.')
             self.user_cache = user
 
         return self.cleaned_data
