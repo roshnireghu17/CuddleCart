@@ -8,3 +8,6 @@ media/products/*
 staticfiles/
 .vscode/
 .env
+.env.*
+!.env.example
+*.bak
